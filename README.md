@@ -1,39 +1,57 @@
 # KernelGuard 🔐
 ### eBPF-Powered Runtime Security Sandbox
 
-KernelGuard is a Linux-based security tool designed to monitor and restrict potentially unsafe runtime activities using eBPF. It aims to improve system visibility and protection through kernel-level monitoring.
+KernelGuard is a Linux-based runtime security project designed
+to monitor process execution and identify potentially unsafe
+runtime activities using eBPF.
 
 ## Tech Stack
-- Python
 - C
 - eBPF
-- BCC
-- Linux
-- JSON
-- bpftool
 - libbpf
+- Linux
+- Clang and LLVM
+- bpftool
+- Python (planned)
 
-## Day 1: Environment Setup
+## Implemented Features
 
-- Set up Ubuntu WSL2 for eBPF development.
-- Verified Linux kernel version and architecture.
-- Checked essential eBPF kernel configurations.
-- Mounted the BPF filesystem.
-- Built and installed bpftool from source.
-- Verified eBPF kernel capabilities.
-- Inspected existing BPF programs and maps.
-- Verified kernel BTF support for CO-RE.
-- Verified libbpf version 1.3.0.
+### Process Execution Monitoring
+- Detects process execution using the Linux sched_process_exec tracepoint.
+- Captures PID and previous PID.
+- Captures parent process ID (PPID).
+- Captures user ID (UID) and group ID (GID).
+- Captures process command name.
+- Captures executable file path.
+- Records monotonic kernel timestamps.
+- Transfers events using a BPF ring buffer.
+- Displays events through a userspace C monitor.
 
-## Upcoming Work
-- Verify Clang and LLVM.
-- Develop and compile a basic eBPF program.
-- Load and test the program in the kernel.
-- Implement runtime monitoring and security features.
+## Development Environment
+- Ubuntu 24.04 on WSL2
+- Clang 18.1.3
+- LLVM 18.1.3
+- libbpf 1.3.0
+- Kernel BTF support
+
+## Project Structure
+
+- bpf/: eBPF kernel programs
+- src/: Userspace monitoring application
+- include/: Kernel type definitions
+- build/: Generated build files (not tracked)
+
+## Upcoming Features
+- Event loss tracking and validation
+- Runtime security rule engine
+- Suspicious process detection
+- Policy-based security enforcement
+- Security alerts and logging
+- Testing and performance evaluation
 
 ## Project Details
-**Domain:** Systems Programming & Cybersecurity
+Organization: Infotact Solutions
 
-**Organization:** Infotact Solutions
+Domain: Systems Programming & Cybersecurity
 
-**Status:** Under Development
+Status: Under Development

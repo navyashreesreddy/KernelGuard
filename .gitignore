@@ -1,0 +1,13 @@
+# Build artifacts
+build/
+
+# Temporary backups
+backup/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Editor files
+.vscode/
+*.swp
