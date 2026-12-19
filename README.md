@@ -1,9 +1,13 @@
-# KernelGuard 🔐
+# KernelGuard
 ### eBPF-Powered Runtime Security Sandbox
 
-KernelGuard is a Linux-based runtime security project designed
-to monitor process execution and identify potentially unsafe
-runtime activities using eBPF.
+KernelGuard is a Linux-based runtime security monitoring project using eBPF to observe and identify potentially unsafe system activities.
+
+## Project Objectives
+- Monitor selected kernel-level events.
+- Identify potentially suspicious runtime behaviour.
+- Explore runtime security and enforcement mechanisms.
+- Provide structured monitoring information.
 
 ## Tech Stack
 - C
@@ -13,19 +17,25 @@ runtime activities using eBPF.
 - Clang and LLVM
 - bpftool
 - Python (planned)
+- JSON (planned)
+
+## Architecture
+1. Kernel Monitoring Layer
+2. Event Processing Layer
+3. Security Analysis Layer
+4. Enforcement Layer
+5. Reporting Layer
 
 ## Implemented Features
 
 ### Process Execution Monitoring
-- Detects process execution using the Linux sched_process_exec tracepoint.
-- Captures PID and previous PID.
-- Captures parent process ID (PPID).
-- Captures user ID (UID) and group ID (GID).
-- Captures process command name.
-- Captures executable file path.
+- Detects process execution using the sched_process_exec tracepoint.
+- Captures PID, previous PID and PPID.
+- Captures UID and GID.
+- Captures process command name and executable path.
 - Records monotonic kernel timestamps.
-- Transfers events using a BPF ring buffer.
-- Displays events through a userspace C monitor.
+- Transfers events through a BPF ring buffer.
+- Displays events through a userspace C application.
 
 ## Development Environment
 - Ubuntu 24.04 on WSL2
@@ -33,9 +43,9 @@ runtime activities using eBPF.
 - LLVM 18.1.3
 - libbpf 1.3.0
 - Kernel BTF support
+- bpftool
 
 ## Project Structure
-
 - bpf/: eBPF kernel programs
 - src/: Userspace monitoring application
 - include/: Kernel type definitions
@@ -45,13 +55,14 @@ runtime activities using eBPF.
 - Event loss tracking and validation
 - Runtime security rule engine
 - Suspicious process detection
+- Structured JSON logging
 - Policy-based security enforcement
-- Security alerts and logging
-- Testing and performance evaluation
+- Security alerts and performance evaluation
 
-## Project Details
-Organization: Infotact Solutions
+## Project Information
+- Organization: Infotact Solutions
+- Domain: Systems Programming & Cybersecurity
+- Status: Under Development
 
-Domain: Systems Programming & Cybersecurity
-
-Status: Under Development
+## Disclaimer
+KernelGuard is an educational development project and is not a production-ready security solution.
