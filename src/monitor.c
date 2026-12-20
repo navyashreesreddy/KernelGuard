@@ -1,3 +1,4 @@
+
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -5,7 +6,9 @@
 #include <signal.h>
 #include <string.h>
 #include <inttypes.h>
+#include <unistd.h>
 #include <bpf/libbpf.h>
+#include <bpf/bpf.h>
 #include "process_monitor.skel.h"
 
 #define MAX_FILENAME_LEN 256
@@ -58,11 +61,44 @@ static int handle_event(void *ctx, void *data, size_t data_sz)
     return 0;
 }
 
+/* Read dropped-event counters from all CPUs */
+static int read_dropped_events(int map_fd, uint64_t *total)
+{
+    uint32_t key = 0;
+    int cpu_count = libbpf_num_possible_cpus();
+
+    if (cpu_count < 0)
+        return cpu_count;
+
+    uint64_t *values = calloc(cpu_count, sizeof(uint64_t));
+
+    if (!values)
+        return -ENOMEM;
+
+    int err = bpf_map_lookup_elem(map_fd, &key, values);
+
+    if (err) {
+        err = -errno;
+        free(values);
+        return err;
+    }
+
+    *total = 0;
+
+    for (int i = 0; i < cpu_count; i++)
+        *total += values[i];
+
+    free(values);
+    return 0;
+}
+
 int main(void)
 {
     struct process_monitor_bpf *skel;
     struct ring_buffer *rb = NULL;
     int err = 0;
+    int dropped_map_fd;
+    uint64_t dropped_total = 0;
 
     signal(SIGINT, handle_signal);
     signal(SIGTERM, handle_signal);
@@ -90,6 +126,8 @@ int main(void)
         goto cleanup;
     }
 
+    dropped_map_fd = bpf_map__fd(skel->maps.dropped_events);
+
     rb = ring_buffer__new(
         bpf_map__fd(skel->maps.events),
         handle_event,
@@ -105,6 +143,7 @@ int main(void)
 
     printf("KernelGuard Enhanced Process Monitor Started!\n");
     printf("Monitoring process execution events...\n");
+    printf("Event loss tracking enabled.\n");
     printf("Press Ctrl+C to stop.\n\n");
 
     while (!exiting) {
@@ -121,7 +160,15 @@ int main(void)
         }
 
         err = 0;
+
+        if (read_dropped_events(dropped_map_fd, &dropped_total) == 0) {
+            printf("\rDropped Events: %" PRIu64 "   ", dropped_total);
+            fflush(stdout);
+        }
     }
+
+    if (read_dropped_events(dropped_map_fd, &dropped_total) == 0)
+        printf("\nTotal Dropped Events: %" PRIu64 "\n", dropped_total);
 
 cleanup:
     ring_buffer__free(rb);

@@ -66,3 +66,18 @@ KernelGuard is a Linux-based runtime security monitoring project using eBPF to o
 
 ## Disclaimer
 KernelGuard is an educational development project and is not a production-ready security solution.
+
+## Day 2 - Event Loss Tracking
+
+### Implemented
+- Added a per-CPU BPF array map to track dropped process events.
+- Added dropped-event counting when ring buffer reservation fails.
+- Added userspace reading of dropped-event counters across all possible CPUs.
+- Added live dropped-event count display.
+- Added final dropped-event reporting during shutdown.
+
+### Testing
+- Successfully compiled the eBPF program and userspace monitor.
+- Verified process execution events for commands such as ls, whoami, python3, and true.
+- Verified process metadata including PID, PPID, UID, GID, command, and executable path.
+- Confirmed the dropped-event counter remained at zero during testing.

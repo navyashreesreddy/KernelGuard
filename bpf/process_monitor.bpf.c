@@ -16,10 +16,19 @@ struct process_event {
     char filename[MAX_FILENAME_LEN];
 };
 
+/* Ring buffer for process execution events */
 struct {
     __uint(type, BPF_MAP_TYPE_RINGBUF);
     __uint(max_entries, 1 << 24);
 } events SEC(".maps");
+
+/* Per-CPU array for tracking dropped events */
+struct {
+    __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+    __uint(max_entries, 1);
+    __type(key, __u32);
+    __type(value, __u64);
+} dropped_events SEC(".maps");
 
 SEC("tracepoint/sched/sched_process_exec")
 int handle_process_exec(struct trace_event_raw_sched_process_exec *ctx)
@@ -28,25 +37,40 @@ int handle_process_exec(struct trace_event_raw_sched_process_exec *ctx)
 
     event = bpf_ringbuf_reserve(&events, sizeof(*event), 0);
 
-    if (!event)
-        return 0;
+    /* Track events that could not be reserved */
+    if (!event) {
+        __u32 key = 0;
+        __u64 *count;
 
+        count = bpf_map_lookup_elem(&dropped_events, &key);
+
+        if (count)
+            __sync_fetch_and_add(count, 1);
+
+        return 0;
+    }
+
+    /* Capture timestamp and process identifiers */
     event->timestamp = bpf_ktime_get_ns();
     event->pid = ctx->pid;
     event->old_pid = ctx->old_pid;
 
+    /* Capture parent process ID */
     struct task_struct *task =
         (struct task_struct *)bpf_get_current_task_btf();
 
     event->ppid = BPF_CORE_READ(task, real_parent, tgid);
 
+    /* Capture user and group IDs */
     __u64 uid_gid = bpf_get_current_uid_gid();
 
     event->uid = (__u32)uid_gid;
     event->gid = (__u32)(uid_gid >> 32);
 
+    /* Capture process command */
     bpf_get_current_comm(event->comm, sizeof(event->comm));
 
+    /* Capture executable filename */
     __u32 filename_offset = ctx->__data_loc_filename & 0xFFFF;
 
     const char *filename =
@@ -58,6 +82,7 @@ int handle_process_exec(struct trace_event_raw_sched_process_exec *ctx)
         filename
     );
 
+    /* Submit event to userspace */
     bpf_ringbuf_submit(event, 0);
 
     return 0;
