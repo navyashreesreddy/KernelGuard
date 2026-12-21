@@ -11,3 +11,7 @@ __pycache__/
 # Editor files
 .vscode/
 *.swp
+
+# Runtime logs
+logs/*.jsonl
+!logs/.gitkeep
