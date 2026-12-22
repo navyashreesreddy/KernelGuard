@@ -1,63 +1,63 @@
 # KernelGuard
 ### eBPF-Powered Runtime Security Sandbox
 
-KernelGuard is a Linux-based runtime security monitoring project using eBPF to observe and identify potentially unsafe system activities.
+KernelGuard is a Linux-based runtime security monitoring project that uses eBPF to observe and identify potentially suspicious system activities.
 
-## Project Objectives
-- Monitor selected kernel-level events.
-- Identify potentially suspicious runtime behaviour.
-- Explore runtime security and enforcement mechanisms.
-- Provide structured monitoring information.
+## Objectives
+- Monitor kernel-level process events.
+- Detect potentially suspicious runtime behaviour.
+- Generate structured security logs.
+- Explore runtime security mechanisms.
 
 ## Tech Stack
-- C
-- eBPF
-- libbpf
-- Linux
-- Clang and LLVM
-- bpftool
-- Python (planned)
-- JSON (planned)
-
-## Architecture
-1. Kernel Monitoring Layer
-2. Event Processing Layer
-3. Security Analysis Layer
-4. Enforcement Layer
-5. Reporting Layer
+- C, eBPF, libbpf
+- Linux, Clang, LLVM, bpftool
+- JSONL
 
 ## Implemented Features
-
-### Process Execution Monitoring
-- Detects process execution using the sched_process_exec tracepoint.
-- Captures PID, previous PID and PPID.
-- Captures UID and GID.
-- Captures process command name and executable path.
-- Records monotonic kernel timestamps.
-- Transfers events through a BPF ring buffer.
-- Displays events through a userspace C application.
+- Process execution monitoring using `sched_process_exec`.
+- Process metadata collection (PID, PPID, UID, GID, command and executable path).
+- BPF ring buffer event handling.
+- Dropped-event tracking.
+- Structured JSONL logging.
+- Suspicious executable path detection.
+- Parent-based process execution burst detection.
 
 ## Development Environment
 - Ubuntu 24.04 on WSL2
-- Clang 18.1.3
-- LLVM 18.1.3
+- Clang 18.1.3, LLVM 18.1.3
 - libbpf 1.3.0
-- Kernel BTF support
-- bpftool
+- Kernel BTF support and bpftool
 
 ## Project Structure
-- bpf/: eBPF kernel programs
-- src/: Userspace monitoring application
-- include/: Kernel type definitions
-- build/: Generated build files (not tracked)
+- `bpf/` – eBPF programs
+- `src/` – Userspace application
+- `include/` – Kernel type definitions
+- `build/` – Generated build files
+- `logs/` – Runtime logs
 
-## Upcoming Features
-- Event loss tracking and validation
-- Runtime security rule engine
-- Suspicious process detection
-- Structured JSON logging
-- Policy-based security enforcement
-- Security alerts and performance evaluation
+## Development Log
+
+### Day 1 – Process Monitoring
+- Set up the eBPF development environment.
+- Implemented kernel-level process execution monitoring.
+- Captured process metadata using a BPF ring buffer.
+
+### Day 2 – Event Loss Tracking
+- Added per-CPU dropped-event tracking.
+- Implemented userspace counter collection.
+- Verified event monitoring with zero dropped events during testing.
+
+### Day 3 – Structured Logging
+- Implemented JSONL event logging.
+- Added JSON string escaping.
+- Validated generated logs using Python.
+
+### Day 4 – Runtime Threat Detection
+- Added suspicious executable path detection for `/tmp/`, `/var/tmp/` and `/dev/shm/`.
+- Implemented parent-based process execution burst detection (10 executions within 5 seconds).
+- Added security and behavioral alerts to JSONL logs.
+- Successfully tested both detection mechanisms.
 
 ## Project Information
 - Organization: Infotact Solutions
@@ -65,52 +65,4 @@ KernelGuard is a Linux-based runtime security monitoring project using eBPF to o
 - Status: Under Development
 
 ## Disclaimer
-KernelGuard is an educational development project and is not a production-ready security solution.
-
-## Day 2 - Event Loss Tracking
-
-### Implemented
-- Added a per-CPU BPF array map to track dropped process events.
-- Added dropped-event counting when ring buffer reservation fails.
-- Added userspace reading of dropped-event counters across all possible CPUs.
-- Added live dropped-event count display.
-- Added final dropped-event reporting during shutdown.
-
-### Testing
-- Successfully compiled the eBPF program and userspace monitor.
-- Verified process execution events for commands such as ls, whoami, python3, and true.
-- Verified process metadata including PID, PPID, UID, GID, command, and executable path.
-- Confirmed the dropped-event counter remained at zero during testing.
-
-## Day 3 - Structured JSONL Event Logging
-
-### Implemented
-- Added structured JSONL logging for process execution events.
-- Added JSON string escaping for safe log formatting.
-- Captured process metadata including timestamp, PID, old PID, PPID, UID, GID, command, and executable filename.
-- Added automatic event logging to logs/process_events.jsonl.
-- Preserved real-time terminal monitoring and dropped-event tracking.
-
-### Testing
-- Successfully compiled and executed the enhanced process monitor.
-- Verified process events generated by commands such as ls, whoami, python3, and true.
-- Validated all 18 generated JSONL events using Python's JSON parser.
-- Confirmed zero dropped events during testing.
-- Verified graceful shutdown using Ctrl+C.
-
-## Day 4 - Rule-Based Suspicious Process Detection
-
-### Implemented
-- Added path-based detection rules for executables launched from `/tmp/`, `/var/tmp/`, and `/dev/shm/`.
-- Added terminal security alerts for matching process events.
-- Added a `security_alert` field to JSONL event records.
-- Recorded `null` for events that do not trigger a detection rule.
-- Preserved existing process monitoring, JSONL logging, and dropped-event tracking.
-
-### Testing
-- Successfully compiled and executed the enhanced process monitor.
-- Verified normal process executions without false alerts.
-- Tested a harmless executable copied to `/tmp/` and confirmed successful detection.
-- Validated 40 JSONL records, including the new alert field in 22 records.
-- Confirmed one security alert was recorded for the `/tmp/` test.
-- Observed zero dropped events during testing.
+An educational development project, not a production-ready security solution.
