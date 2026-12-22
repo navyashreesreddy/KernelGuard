@@ -97,3 +97,20 @@ KernelGuard is an educational development project and is not a production-ready 
 - Validated all 18 generated JSONL events using Python's JSON parser.
 - Confirmed zero dropped events during testing.
 - Verified graceful shutdown using Ctrl+C.
+
+## Day 4 - Rule-Based Suspicious Process Detection
+
+### Implemented
+- Added path-based detection rules for executables launched from `/tmp/`, `/var/tmp/`, and `/dev/shm/`.
+- Added terminal security alerts for matching process events.
+- Added a `security_alert` field to JSONL event records.
+- Recorded `null` for events that do not trigger a detection rule.
+- Preserved existing process monitoring, JSONL logging, and dropped-event tracking.
+
+### Testing
+- Successfully compiled and executed the enhanced process monitor.
+- Verified normal process executions without false alerts.
+- Tested a harmless executable copied to `/tmp/` and confirmed successful detection.
+- Validated 40 JSONL records, including the new alert field in 22 records.
+- Confirmed one security alert was recorded for the `/tmp/` test.
+- Observed zero dropped events during testing.

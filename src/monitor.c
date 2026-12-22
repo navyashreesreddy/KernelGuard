@@ -70,6 +70,22 @@ static void write_json_string(FILE *file, const char *value, size_t max_len)
     fputc('"', file);
 }
 
+/* Detect potentially suspicious executable locations */
+static const char *detect_suspicious_path(const char *filename)
+{
+    if (strncmp(filename, "/tmp/", 5) == 0)
+        return "Executable launched from /tmp";
+
+    if (strncmp(filename, "/var/tmp/", 9) == 0)
+        return "Executable launched from /var/tmp";
+
+    if (strncmp(filename, "/dev/shm/", 9) == 0)
+        return "Executable launched from /dev/shm";
+
+    return NULL;
+}
+
+
 /* Handle incoming process events */
 static int handle_event(void *ctx, void *data, size_t data_sz)
 {
@@ -81,6 +97,9 @@ static int handle_event(void *ctx, void *data, size_t data_sz)
     }
 
     const struct process_event *event = data;
+
+    /* Check whether the executable path is suspicious */
+    const char *alert = detect_suspicious_path(event->filename);
 
     /* Display event in terminal */
     printf(
@@ -96,6 +115,17 @@ static int handle_event(void *ctx, void *data, size_t data_sz)
         MAX_FILENAME_LEN, event->filename,
         event->timestamp
     );
+
+    /* Display security alert if detected */
+    if (alert != NULL) {
+        printf(
+            "\n[SECURITY ALERT] %s | PID: %u | File: %.*s\n",
+            alert,
+            event->pid,
+            MAX_FILENAME_LEN,
+            event->filename
+        );
+    }
 
     /* Write event to JSONL file */
     fprintf(log_file,
@@ -119,6 +149,13 @@ static int handle_event(void *ctx, void *data, size_t data_sz)
     fputs(",\"filename\":", log_file);
 
     write_json_string(log_file, event->filename, MAX_FILENAME_LEN);
+
+    fputs(",\"security_alert\":", log_file);
+
+    if (alert != NULL)
+        write_json_string(log_file, alert, strlen(alert));
+    else
+        fputs("null", log_file);
 
     fputs("}\n", log_file);
 
