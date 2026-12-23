@@ -13,6 +13,7 @@ struct process_event {
     __u32 uid;
     __u32 gid;
     char comm[TASK_COMM_LEN];
+    char parent_comm[TASK_COMM_LEN];
     char filename[MAX_FILENAME_LEN];
 };
 
@@ -60,6 +61,14 @@ int handle_process_exec(struct trace_event_raw_sched_process_exec *ctx)
         (struct task_struct *)bpf_get_current_task_btf();
 
     event->ppid = BPF_CORE_READ(task, real_parent, tgid);
+    struct task_struct *parent =
+    BPF_CORE_READ(task, real_parent);
+
+bpf_core_read(
+    event->parent_comm,
+    sizeof(event->parent_comm),
+    &parent->comm
+);
 
     /* Capture user and group IDs */
     __u64 uid_gid = bpf_get_current_uid_gid();

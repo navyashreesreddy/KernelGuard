@@ -64,5 +64,11 @@ KernelGuard is a Linux-based runtime security monitoring project that uses eBPF 
 - Domain: Systems Programming & Cybersecurity
 - Status: Under Development
 
+### Day 5 – Parent Process Identification
+- Added parent process name capture using eBPF.
+- Displayed parent process information alongside execution events.
+- Extended JSONL logs with parent process names.
+- Verified parent identification and preserved existing detection features.
+
 ## Disclaimer
 An educational development project, not a production-ready security solution.

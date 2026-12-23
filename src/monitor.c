@@ -1,4 +1,3 @@
-
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +28,7 @@ struct process_event {
     uint32_t uid;
     uint32_t gid;
     char comm[TASK_COMM_LEN];
+    char parent_comm[TASK_COMM_LEN];
     char filename[MAX_FILENAME_LEN];
 };
 
@@ -101,13 +101,12 @@ static const char *detect_suspicious_path(const char *filename)
     return NULL;
 }
 
-/* Detect rapid process execution bursts from the same parent */
+/* Detect rapid process executions from the same parent */
 static int detect_spawn_burst(uint32_t ppid, uint64_t timestamp)
 {
     struct parent_tracker *tracker = NULL;
     struct parent_tracker *oldest = NULL;
 
-    /* Find an existing parent or an available tracker slot */
     for (int i = 0; i < MAX_TRACKED_PARENTS; i++) {
 
         if (parent_trackers[i].last_seen != 0 &&
@@ -125,7 +124,6 @@ static int detect_spawn_burst(uint32_t ppid, uint64_t timestamp)
         }
     }
 
-    /* Reuse the oldest slot if all slots are occupied */
     if (tracker == NULL)
         tracker = oldest;
 
@@ -136,7 +134,6 @@ static int detect_spawn_burst(uint32_t ppid, uint64_t timestamp)
 
     tracker->last_seen = timestamp;
 
-    /* Count previous executions within the 5-second window */
     unsigned int recent = 0;
 
     for (int i = 0; i < BURST_THRESHOLD; i++) {
@@ -149,18 +146,15 @@ static int detect_spawn_burst(uint32_t ppid, uint64_t timestamp)
         }
     }
 
-    /* Reset alert state when the previous burst subsides */
     if (recent < BURST_THRESHOLD - 1)
         tracker->alerted = 0;
 
-    /* Store the current execution timestamp */
     tracker->timestamps[tracker->head] = timestamp;
 
     tracker->head = (tracker->head + 1) % BURST_THRESHOLD;
 
     recent++;
 
-    /* Raise an alert once per continuous burst */
     if (recent >= BURST_THRESHOLD && !tracker->alerted) {
         tracker->alerted = 1;
         return 1;
@@ -181,22 +175,21 @@ static int handle_event(void *ctx, void *data, size_t data_sz)
 
     const struct process_event *event = data;
 
-    /* Existing path-based detection */
     const char *alert =
         detect_suspicious_path(event->filename);
 
-    /* New parent-based behavior detection */
     int burst_detected =
         detect_spawn_burst(event->ppid, event->timestamp);
 
     /* Display process event */
     printf(
         "Process Executed | PID: %u | Old PID: %u | "
-        "PPID: %u | UID: %u | GID: %u | "
+        "PPID: %u | Parent: %.*s | UID: %u | GID: %u | "
         "Command: %.*s | File: %.*s | Timestamp(ns): %" PRIu64 "\n",
         event->pid,
         event->old_pid,
         event->ppid,
+        TASK_COMM_LEN, event->parent_comm,
         event->uid,
         event->gid,
         TASK_COMM_LEN, event->comm,
@@ -204,7 +197,7 @@ static int handle_event(void *ctx, void *data, size_t data_sz)
         event->timestamp
     );
 
-    /* Display path-based security alert */
+    /* Display security alert */
     if (alert != NULL) {
         printf(
             "\n[SECURITY ALERT] %s | PID: %u | File: %.*s\n",
@@ -215,13 +208,14 @@ static int handle_event(void *ctx, void *data, size_t data_sz)
         );
     }
 
-    /* Display process spawn burst alert */
+    /* Display behavior alert */
     if (burst_detected) {
         printf(
             "\n[BEHAVIOR ALERT] Possible process spawning burst detected!\n"
-            "Parent PID: %u\n"
+            "Parent PID: %u | Parent: %.*s\n"
             "Threshold: %d executions within 5 seconds\n",
             event->ppid,
+            TASK_COMM_LEN, event->parent_comm,
             BURST_THRESHOLD
         );
     }
@@ -245,6 +239,9 @@ static int handle_event(void *ctx, void *data, size_t data_sz)
 
     write_json_string(log_file, event->comm, TASK_COMM_LEN);
 
+    fputs(",\"parent_command\":", log_file);
+    write_json_string(log_file, event->parent_comm, TASK_COMM_LEN);
+
     fputs(",\"filename\":", log_file);
     write_json_string(log_file, event->filename, MAX_FILENAME_LEN);
 
@@ -257,14 +254,15 @@ static int handle_event(void *ctx, void *data, size_t data_sz)
 
     fputs(",\"behavior_alert\":", log_file);
 
-    if (burst_detected)
+    if (burst_detected) {
         write_json_string(
             log_file,
             "Possible process spawning burst detected",
             strlen("Possible process spawning burst detected")
         );
-    else
+    } else {
         fputs("null", log_file);
+    }
 
     fputs("}\n", log_file);
 
@@ -336,7 +334,7 @@ int main(void)
         goto cleanup;
     }
 
-    /* Attach BPF program to kernel */
+    /* Attach BPF program */
     err = process_monitor_bpf__attach(skel);
 
     if (err) {
@@ -353,7 +351,6 @@ int main(void)
         goto cleanup;
     }
 
-    /* Get dropped-event map file descriptor */
     dropped_map_fd = bpf_map__fd(skel->maps.dropped_events);
 
     /* Create ring buffer */
@@ -371,16 +368,17 @@ int main(void)
     }
 
     printf("KernelGuard Enhanced Process Monitor Started!\n");
-    printf("Monitoring process execution events...\n");
+    printf("Process execution monitoring enabled.\n");
+    printf("Parent process identification enabled.\n");
     printf("Event loss tracking enabled.\n");
-    printf("JSONL logging enabled: logs/process_events.jsonl\n");
+    printf("JSONL logging enabled.\n");
     printf("Suspicious path detection enabled.\n");
     printf("Process spawn burst detection enabled.\n");
     printf("Burst threshold: %d executions within 5 seconds.\n",
            BURST_THRESHOLD);
     printf("Press Ctrl+C to stop.\n\n");
 
-    /* Continuously process incoming events */
+    /* Process incoming events */
     while (!exiting) {
         err = ring_buffer__poll(rb, 100);
 
@@ -402,7 +400,6 @@ int main(void)
         }
     }
 
-    /* Display final dropped-event count */
     if (read_dropped_events(dropped_map_fd, &dropped_total) == 0)
         printf("\nTotal Dropped Events: %" PRIu64 "\n", dropped_total);
 
