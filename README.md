@@ -59,16 +59,19 @@ KernelGuard is a Linux-based runtime security monitoring project that uses eBPF 
 - Added security and behavioral alerts to JSONL logs.
 - Successfully tested both detection mechanisms.
 
-## Project Information
-- Organization: Infotact Solutions
-- Domain: Systems Programming & Cybersecurity
-- Status: Under Development
-
 ### Day 5 – Parent Process Identification
 - Added parent process name capture using eBPF.
 - Displayed parent process information alongside execution events.
 - Extended JSONL logs with parent process names.
 - Verified parent identification and preserved existing detection features.
+
+### Day 6 – Feature Integration and Verification
+- Verified process execution monitoring and parent identification.
+- Tested parent-based process spawn burst detection.
+- Verified suspicious executable path detection.
+- Validated executable execution history tracking.
+- Verified JSONL logging with 320 valid JSON records.
+- Confirmed zero dropped events during the monitoring test.
 
 ## Disclaimer
 An educational development project, not a production-ready security solution.
