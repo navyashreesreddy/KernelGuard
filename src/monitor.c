@@ -59,6 +59,10 @@ static struct executable_tracker
 
 static volatile sig_atomic_t exiting = 0;
 
+/* Track runtime alert statistics */
+static uint64_t security_alert_count = 0;
+static uint64_t behavior_alert_count = 0;
+
 /* Handle termination signals */
 static void handle_signal(int signal)
 {
@@ -311,6 +315,32 @@ static void print_execution_history(void)
     printf("========================================\n");
 }
 
+/* Print runtime alert statistics */
+static void print_alert_summary(void)
+{
+    printf("\n\n");
+    printf("========================================\n");
+    printf("       KERNELGUARD ALERT SUMMARY\n");
+    printf("========================================\n");
+
+    printf(
+        "Total Security Alerts   : %" PRIu64 "\n",
+        security_alert_count
+    );
+
+    printf(
+        "Total Behavioral Alerts : %" PRIu64 "\n",
+        behavior_alert_count
+    );
+
+    printf(
+        "Total Alerts            : %" PRIu64 "\n",
+        security_alert_count + behavior_alert_count
+    );
+
+    printf("========================================\n");
+}
+
 /* Handle incoming process events */
 static int handle_event(
     void *ctx,
@@ -338,6 +368,15 @@ static int handle_event(
             event->ppid,
             event->timestamp
         );
+
+    /* Update runtime alert statistics */
+    if (alert != NULL) {
+        security_alert_count++;
+    }
+
+    if (burst_detected) {
+        behavior_alert_count++;
+    }
 
     /* Update executable execution history */
     update_execution_history(
@@ -616,6 +655,7 @@ int main(void)
     printf("Suspicious path detection enabled.\n");
     printf("Process spawn burst detection enabled.\n");
     printf("Executable execution history enabled.\n");
+    printf("Runtime alert statistics enabled.\n");
 
     printf(
         "Burst threshold: %d executions within 5 seconds.\n",
@@ -672,6 +712,9 @@ int main(void)
 
     /* Display executable execution history */
     print_execution_history();
+
+    /* Display runtime alert statistics */
+    print_alert_summary();
 
 cleanup:
 

@@ -73,5 +73,14 @@ KernelGuard is a Linux-based runtime security monitoring project that uses eBPF 
 - Verified JSONL logging with 320 valid JSON records.
 - Confirmed zero dropped events during the monitoring test.
 
+### Day 7 – Runtime Alert Statistics
+
+- Implemented runtime security alert counters.
+- Added behavioral alert counters for process spawning bursts.
+- Developed a runtime alert summary displayed when monitoring stops.
+- Tracks total security alerts, behavioral alerts, and combined alerts.
+- Tested alert statistics using suspicious executable paths and rapid process execution.
+- Verified successful detection with zero dropped events.
+
 ## Disclaimer
 An educational development project, not a production-ready security solution.
