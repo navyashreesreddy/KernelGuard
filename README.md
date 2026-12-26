@@ -82,5 +82,33 @@ KernelGuard is a Linux-based runtime security monitoring project that uses eBPF 
 - Tested alert statistics using suspicious executable paths and rapid process execution.
 - Verified successful detection with zero dropped events.
 
-## Disclaimer
-An educational development project, not a production-ready security solution.
+## Day 8: File System Activity Monitoring
+
+- Implemented file activity monitoring using the eBPF `sys_enter_openat` tracepoint.
+- Captures process ID, user ID, group ID, command, filename, file flags and directory file descriptor.
+- Uses a separate eBPF ring buffer for file activity events.
+- Stores captured events in `logs/file_events.jsonl`.
+- Monitors file-open attempts at syscall entry.
+
+## Day 9: Suspicious File Access Detection
+
+- Implemented userspace detection for sensitive file access attempts.
+- Identifies access attempts involving:
+  - `/etc/passwd`
+  - `/etc/shadow`
+  - `/etc/gshadow`
+  - `/etc/sudoers`
+  - `/etc/sudoers.d`
+  - `/root/`
+  - SSH configuration and key paths.
+- Generates security alerts for suspicious access attempts.
+- Records suspicious access status and detection reasons in JSONL logs.
+
+### Testing
+
+- Verified file activity capture using common Linux commands.
+- Tested suspicious access detection against sensitive system paths.
+- Validated JSONL log records using Python's JSON parser.
+
+**Note:** File monitoring detects open attempts; it does not determine whether the operation ultimately succeeded.
+
