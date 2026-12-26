@@ -22,7 +22,7 @@
 #define MAX_TRACKED_PARENTS 1024
 #define MAX_TRACKED_EXECUTABLES 1024
 
-/* Structure received from the eBPF program */
+/* Structure received from the eBPF process monitoring program */
 struct process_event {
     uint64_t timestamp;
     uint32_t pid;
@@ -32,6 +32,18 @@ struct process_event {
     uint32_t gid;
     char comm[TASK_COMM_LEN];
     char parent_comm[TASK_COMM_LEN];
+    char filename[MAX_FILENAME_LEN];
+};
+
+/* Structure received from the eBPF file monitoring program */
+struct file_event {
+    uint64_t timestamp;
+    uint32_t pid;
+    uint32_t uid;
+    uint32_t gid;
+    int32_t dfd;
+    uint32_t flags;
+    char comm[TASK_COMM_LEN];
     char filename[MAX_FILENAME_LEN];
 };
 
@@ -219,6 +231,10 @@ static void update_execution_history(
     size_t filename_len =
         strnlen(filename, MAX_FILENAME_LEN);
 
+    /* Ensure room for the terminating null character */
+    if (filename_len >= MAX_FILENAME_LEN)
+        filename_len = MAX_FILENAME_LEN - 1;
+
     struct executable_tracker *free_slot = NULL;
     struct executable_tracker *oldest = NULL;
 
@@ -351,7 +367,7 @@ static int handle_event(
 
     if (data_sz != sizeof(struct process_event)) {
         fprintf(stderr,
-                "Invalid event size: %zu\n",
+                "Invalid process event size: %zu\n",
                 data_sz);
         return 0;
     }
@@ -370,13 +386,11 @@ static int handle_event(
         );
 
     /* Update runtime alert statistics */
-    if (alert != NULL) {
+    if (alert != NULL)
         security_alert_count++;
-    }
 
-    if (burst_detected) {
+    if (burst_detected)
         behavior_alert_count++;
-    }
 
     /* Update executable execution history */
     update_execution_history(
@@ -406,7 +420,6 @@ static int handle_event(
 
         printf(
             "\n[SECURITY ALERT] %s | PID: %u | File: %.*s\n",
-
             alert,
             event->pid,
             MAX_FILENAME_LEN,
@@ -504,8 +517,150 @@ static int handle_event(
 
     return 0;
 }
+/* Identify sensitive file access attempts */
+static const char *detect_suspicious_file(const char *filename)
+{
+    if (strcmp(filename, "/etc/shadow") == 0)
+        return "Sensitive password shadow file access";
 
-/* Read dropped-event counters from all CPUs */
+    if (strcmp(filename, "/etc/gshadow") == 0)
+        return "Sensitive group password file access";
+
+    if (strcmp(filename, "/etc/passwd") == 0)
+        return "System user account file access";
+
+    if (strcmp(filename, "/etc/sudoers") == 0)
+        return "Sudo configuration file access";
+
+    if (strncmp(filename, "/etc/sudoers.d/", 15) == 0 ||
+        strcmp(filename, "/etc/sudoers.d") == 0)
+        return "Sudoers directory or file access";
+
+    if (strcmp(filename, "/root") == 0 ||
+        strncmp(filename, "/root/", 6) == 0)
+        return "Root user directory access";
+
+    if (strstr(filename, "/.ssh/") != NULL ||
+        strstr(filename, "/.ssh") != NULL)
+        return "SSH configuration or key access";
+
+    return NULL;
+}
+/* Handle incoming file activity events */
+
+/* Handle incoming file activity events */
+static int handle_file_event(
+    void *ctx,
+    void *data,
+    size_t data_sz)
+{
+    FILE *file_log = ctx;
+
+    if (data_sz != sizeof(struct file_event)) {
+        fprintf(stderr,
+                "Invalid file event size: %zu\n",
+                data_sz);
+        return 0;
+    }
+
+    const struct file_event *event = data;
+
+    /* Ensure filename is safely null-terminated */
+    char filename[MAX_FILENAME_LEN + 1];
+
+    memcpy(filename, event->filename, MAX_FILENAME_LEN);
+    filename[MAX_FILENAME_LEN] = '\0';
+
+    /* Check whether this is a suspicious file access attempt */
+    const char *reason = detect_suspicious_file(filename);
+
+    if (reason != NULL) {
+        security_alert_count++;
+
+        printf(
+            "\n[SECURITY ALERT] Suspicious File Access Attempt!\n"
+            "PID: %u | Command: %.*s\n"
+            "File: %s\n"
+            "Reason: %s\n",
+            event->pid,
+            TASK_COMM_LEN,
+            event->comm,
+            filename,
+            reason
+        );
+    } else {
+        printf(
+            "\nFile Access Attempt | PID: %u | "
+            "UID: %u | GID: %u | Command: %.*s | "
+            "File: %s | Flags: 0x%x | DFD: %d\n",
+            event->pid,
+            event->uid,
+            event->gid,
+            TASK_COMM_LEN,
+            event->comm,
+            filename,
+            event->flags,
+            event->dfd
+        );
+    }
+
+    /* Write file event to JSONL */
+    fprintf(
+        file_log,
+        "{\"timestamp_ns\":%" PRIu64
+        ",\"pid\":%u"
+        ",\"uid\":%u"
+        ",\"gid\":%u"
+        ",\"dfd\":%d"
+        ",\"flags\":%u"
+        ",\"command\":",
+        event->timestamp,
+        event->pid,
+        event->uid,
+        event->gid,
+        event->dfd,
+        event->flags
+    );
+
+    write_json_string(
+        file_log,
+        event->comm,
+        TASK_COMM_LEN
+    );
+
+    fputs(",\"filename\":", file_log);
+
+    write_json_string(
+        file_log,
+        filename,
+        MAX_FILENAME_LEN
+    );
+
+    fprintf(
+        file_log,
+        ",\"suspicious_access\":%s,\"reason\":",
+        reason != NULL ? "true" : "false"
+    );
+
+    if (reason != NULL) {
+        write_json_string(
+            file_log,
+            reason,
+            strlen(reason)
+        );
+    } else {
+        fputs("null", file_log);
+    }
+
+    fputs("}\n", file_log);
+
+    fflush(file_log);
+
+    return 0;
+}
+
+
+/* Read dropped process-event counters from all CPUs */
 static int read_dropped_events(
     int map_fd,
     uint64_t *total)
@@ -544,12 +699,16 @@ static int read_dropped_events(
     return 0;
 }
 
+/* Main function */
 int main(void)
 {
-    struct process_monitor_bpf *skel;
+    struct process_monitor_bpf *skel = NULL;
+
     struct ring_buffer *rb = NULL;
+    struct ring_buffer *file_rb = NULL;
 
     FILE *log_file = NULL;
+    FILE *file_log = NULL;
 
     int err = 0;
     int dropped_map_fd;
@@ -570,27 +729,27 @@ int main(void)
         return 1;
     }
 
-    /* Load BPF program */
+    /* Load BPF programs */
     err = process_monitor_bpf__load(skel);
 
     if (err) {
         fprintf(stderr,
-                "Failed to load BPF program: %d\n",
+                "Failed to load BPF programs: %d\n",
                 err);
         goto cleanup;
     }
 
-    /* Attach BPF program */
+    /* Attach BPF programs */
     err = process_monitor_bpf__attach(skel);
 
     if (err) {
         fprintf(stderr,
-                "Failed to attach BPF program: %d\n",
+                "Failed to attach BPF programs: %d\n",
                 err);
         goto cleanup;
     }
 
-    /* Create logs directory if it does not exist */
+    /* Create logs directory */
     if (mkdir("logs", 0755) < 0 && errno != EEXIST) {
 
         perror("Failed to create logs directory");
@@ -599,7 +758,7 @@ int main(void)
         goto cleanup;
     }
 
-    /* Open JSONL log file */
+    /* Open process event log */
     log_file = fopen(
         "logs/process_events.jsonl",
         "a"
@@ -607,7 +766,21 @@ int main(void)
 
     if (!log_file) {
 
-        perror("Failed to open JSON log file");
+        perror("Failed to open process event log");
+
+        err = -errno;
+        goto cleanup;
+    }
+
+    /* Open file activity log */
+    file_log = fopen(
+        "logs/file_events.jsonl",
+        "a"
+    );
+
+    if (!file_log) {
+
+        perror("Failed to open file activity log");
 
         err = -errno;
         goto cleanup;
@@ -626,7 +799,7 @@ int main(void)
         goto cleanup;
     }
 
-    /* Create ring buffer */
+    /* Create process event ring buffer */
     rb = ring_buffer__new(
         bpf_map__fd(skel->maps.events),
         handle_event,
@@ -637,7 +810,24 @@ int main(void)
     if (!rb) {
 
         fprintf(stderr,
-                "Failed to create ring buffer\n");
+                "Failed to create process ring buffer\n");
+
+        err = -1;
+        goto cleanup;
+    }
+
+    /* Create file activity ring buffer */
+    file_rb = ring_buffer__new(
+        bpf_map__fd(skel->maps.file_events),
+        handle_file_event,
+        file_log,
+        NULL
+    );
+
+    if (!file_rb) {
+
+        fprintf(stderr,
+                "Failed to create file activity ring buffer\n");
 
         err = -1;
         goto cleanup;
@@ -645,17 +835,19 @@ int main(void)
 
     /* Startup information */
     printf("\n========================================\n");
-    printf(" KernelGuard Process Monitor Started!\n");
+    printf("       KERNELGUARD MONITOR STARTED\n");
     printf("========================================\n");
 
     printf("Process execution monitoring enabled.\n");
     printf("Parent process identification enabled.\n");
-    printf("Event loss tracking enabled.\n");
-    printf("JSONL logging enabled.\n");
-    printf("Suspicious path detection enabled.\n");
+    printf("Process event loss tracking enabled.\n");
+    printf("Process JSONL logging enabled.\n");
+    printf("Suspicious executable detection enabled.\n");
     printf("Process spawn burst detection enabled.\n");
     printf("Executable execution history enabled.\n");
     printf("Runtime alert statistics enabled.\n");
+    printf("File activity monitoring enabled.\n");
+    printf("File activity JSONL logging enabled.\n");
 
     printf(
         "Burst threshold: %d executions within 5 seconds.\n",
@@ -664,10 +856,11 @@ int main(void)
 
     printf("Press Ctrl+C to stop.\n\n");
 
-    /* Process incoming events */
+    /* Process both incoming event streams */
     while (!exiting) {
 
-        err = ring_buffer__poll(rb, 100);
+        /* Poll process events */
+        err = ring_buffer__poll(rb, 50);
 
         if (err == -EINTR) {
             err = 0;
@@ -677,7 +870,24 @@ int main(void)
         if (err < 0) {
 
             fprintf(stderr,
-                    "Ring buffer polling failed: %d\n",
+                    "Process ring buffer polling failed: %d\n",
+                    err);
+
+            break;
+        }
+
+        /* Poll file activity events */
+        err = ring_buffer__poll(file_rb, 50);
+
+        if (err == -EINTR) {
+            err = 0;
+            break;
+        }
+
+        if (err < 0) {
+
+            fprintf(stderr,
+                    "File ring buffer polling failed: %d\n",
                     err);
 
             break;
@@ -685,13 +895,13 @@ int main(void)
 
         err = 0;
 
-        /* Display dropped-event count */
+        /* Display dropped process-event count */
         if (read_dropped_events(
                 dropped_map_fd,
                 &dropped_total) == 0) {
 
             printf(
-                "\rDropped Events: %" PRIu64 "   ",
+                "\rDropped Process Events: %" PRIu64 "   ",
                 dropped_total
             );
 
@@ -705,7 +915,7 @@ int main(void)
             &dropped_total) == 0) {
 
         printf(
-            "\nTotal Dropped Events: %" PRIu64 "\n",
+            "\nTotal Dropped Process Events: %" PRIu64 "\n",
             dropped_total
         );
     }
@@ -718,15 +928,25 @@ int main(void)
 
 cleanup:
 
+    /* Release both ring buffers */
+    if (file_rb)
+        ring_buffer__free(file_rb);
+
     if (rb)
         ring_buffer__free(rb);
+
+    /* Close both log files */
+    if (file_log)
+        fclose(file_log);
 
     if (log_file)
         fclose(log_file);
 
-    process_monitor_bpf__destroy(skel);
+    /* Destroy BPF skeleton */
+    if (skel)
+        process_monitor_bpf__destroy(skel);
 
-    printf("\nKernelGuard Process Monitor Stopped.\n");
+    printf("\nKernelGuard Monitor Stopped.\n");
 
     return err < 0 ? 1 : 0;
 }
