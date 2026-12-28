@@ -47,6 +47,17 @@ struct file_event {
     char filename[MAX_FILENAME_LEN];
 };
 
+/* Process termination event structure */
+struct exit_event {
+    uint64_t timestamp;
+    uint32_t pid;
+    uint32_t tid;
+    uint32_t uid;
+    uint32_t gid;
+    int32_t exit_code;
+    char comm[TASK_COMM_LEN];
+};
+
 /* Track process executions by parent PID */
 struct parent_tracker {
     uint32_t ppid;
@@ -354,7 +365,7 @@ static void print_alert_summary(void)
     printf("========================================\n");
 }
 
-/* Handle incoming process events */
+/* Handle incoming process execution events */
 static int handle_event(
     void *ctx,
     void *data,
@@ -693,6 +704,68 @@ static int read_dropped_events(
     return 0;
 }
 
+/* Handle incoming process termination events */
+static int handle_exit_event(
+    void *ctx,
+    void *data,
+    size_t data_sz)
+{
+    FILE *log_file = ctx;
+
+    if (data_sz != sizeof(struct exit_event)) {
+        fprintf(stderr,
+                "Invalid exit event size: %zu\n",
+                data_sz);
+        return 0;
+    }
+
+    const struct exit_event *event = data;
+
+    printf(
+        "\nProcess Terminated | PID: %u | TID: %u | "
+        "UID: %u | GID: %u | Command: %.*s\n",
+        event->pid,
+        event->tid,
+        event->uid,
+        event->gid,
+        TASK_COMM_LEN,
+        event->comm
+    );
+
+    /* Write termination event to JSONL */
+    if (log_file) {
+
+        fprintf(
+            log_file,
+            "{\"timestamp_ns\":%" PRIu64
+            ",\"pid\":%u"
+            ",\"tid\":%u"
+            ",\"uid\":%u"
+            ",\"gid\":%u"
+            ",\"exit_code\":%d"
+            ",\"command\":",
+            event->timestamp,
+            event->pid,
+            event->tid,
+            event->uid,
+            event->gid,
+            event->exit_code
+        );
+
+        write_json_string(
+            log_file,
+            event->comm,
+            TASK_COMM_LEN
+        );
+
+        fputs("}\n", log_file);
+
+        fflush(log_file);
+    }
+
+    return 0;
+}
+
 /* Main function */
 int main(void)
 {
@@ -700,9 +773,11 @@ int main(void)
 
     struct ring_buffer *rb = NULL;
     struct ring_buffer *file_rb = NULL;
+    struct ring_buffer *exit_rb = NULL;
 
     FILE *log_file = NULL;
     FILE *file_log = NULL;
+    FILE *exit_log = NULL;
 
     int err = 0;
 
@@ -732,16 +807,6 @@ int main(void)
     if (err) {
         fprintf(stderr,
                 "Failed to load BPF programs: %d\n",
-                err);
-        goto cleanup;
-    }
-
-    /* Attach BPF programs */
-    err = process_monitor_bpf__attach(skel);
-
-    if (err) {
-        fprintf(stderr,
-                "Failed to attach BPF programs: %d\n",
                 err);
         goto cleanup;
     }
@@ -780,6 +845,30 @@ int main(void)
         perror("Failed to open file activity log");
 
         err = -errno;
+        goto cleanup;
+    }
+
+    /* Open process termination log */
+    exit_log = fopen(
+        "logs/exit_events.jsonl",
+        "a"
+    );
+
+    if (!exit_log) {
+
+        perror("Failed to open exit event log");
+
+        err = -errno;
+        goto cleanup;
+    }
+
+    /* Attach BPF programs */
+    err = process_monitor_bpf__attach(skel);
+
+    if (err) {
+        fprintf(stderr,
+                "Failed to attach BPF programs: %d\n",
+                err);
         goto cleanup;
     }
 
@@ -843,6 +932,24 @@ int main(void)
         goto cleanup;
     }
 
+    /* Create process termination ring buffer */
+    exit_rb = ring_buffer__new(
+        bpf_map__fd(skel->maps.exit_events),
+        handle_exit_event,
+        exit_log,
+        NULL
+    );
+
+    if (!exit_rb) {
+
+        fprintf(stderr,
+                "Failed to create exit event ring buffer\n");
+
+        err = -1;
+        goto cleanup;
+    }
+
+    /* Attach BPF programs */
     /* Startup information */
     printf("\n========================================\n");
     printf("       KERNELGUARD MONITOR STARTED\n");
@@ -859,6 +966,8 @@ int main(void)
     printf("File activity monitoring enabled.\n");
     printf("File activity JSONL logging enabled.\n");
     printf("File event loss tracking enabled.\n");
+    printf("Process termination monitoring enabled.\n");
+    printf("Process termination JSONL logging enabled.\n");
 
     printf(
         "Burst threshold: %d executions within 5 seconds.\n",
@@ -867,10 +976,10 @@ int main(void)
 
     printf("Press Ctrl+C to stop.\n\n");
 
-    /* Process both incoming event streams */
+    /* Process all three incoming event streams */
     while (!exiting) {
 
-        /* Poll process events */
+        /* Poll process execution events */
         err = ring_buffer__poll(rb, 50);
 
         if (err == -EINTR) {
@@ -899,6 +1008,23 @@ int main(void)
 
             fprintf(stderr,
                     "File ring buffer polling failed: %d\n",
+                    err);
+
+            break;
+        }
+
+        /* Poll process termination events */
+        err = ring_buffer__poll(exit_rb, 50);
+
+        if (err == -EINTR) {
+            err = 0;
+            break;
+        }
+
+        if (err < 0) {
+
+            fprintf(stderr,
+                    "Exit ring buffer polling failed: %d\n",
                     err);
 
             break;
@@ -960,14 +1086,20 @@ int main(void)
 
 cleanup:
 
-    /* Release both ring buffers */
+    /* Release all ring buffers */
+    if (exit_rb)
+        ring_buffer__free(exit_rb);
+
     if (file_rb)
         ring_buffer__free(file_rb);
 
     if (rb)
         ring_buffer__free(rb);
 
-    /* Close both log files */
+    /* Close all log files */
+    if (exit_log)
+        fclose(exit_log);
+
     if (file_log)
         fclose(file_log);
 

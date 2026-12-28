@@ -30,6 +30,15 @@ struct file_event {
     char comm[TASK_COMM_LEN];
     char filename[MAX_FILENAME_LEN];
 };
+struct exit_event {
+    __u64 timestamp;
+    __u32 pid;
+    __u32 tid;
+    __u32 uid;
+    __u32 gid;
+    __s32 exit_code;
+    char comm[TASK_COMM_LEN];
+};
 
 /* Ring buffer for process execution events */
 struct {
@@ -43,6 +52,10 @@ struct {
     __uint(max_entries, 1 << 24);
 } file_events SEC(".maps");
 
+struct {
+    __uint(type, BPF_MAP_TYPE_RINGBUF);
+    __uint(max_entries, 1 << 24);
+} exit_events SEC(".maps");
 /* Per-CPU array for tracking dropped process events */
 struct {
     __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
@@ -208,5 +221,37 @@ int handle_file_open(
 
     return 0;
 }
+SEC("tracepoint/sched/sched_process_exit")
+int handle_process_exit(void *ctx)
+{
+    struct exit_event *event;
 
+    event = bpf_ringbuf_reserve(
+        &exit_events,
+        sizeof(*event),
+        0
+    );
+
+    if (!event)
+        return 0;
+
+    __u64 pid_tgid = bpf_get_current_pid_tgid();
+    __u64 uid_gid = bpf_get_current_uid_gid();
+
+    event->timestamp = bpf_ktime_get_ns();
+    event->pid = pid_tgid >> 32;
+    event->tid = (__u32)pid_tgid;
+    event->uid = uid_gid & 0xFFFFFFFF;
+    event->gid = uid_gid >> 32;
+    event->exit_code = 0;
+
+    bpf_get_current_comm(
+        event->comm,
+        sizeof(event->comm)
+    );
+
+    bpf_ringbuf_submit(event, 0);
+
+    return 0;
+}
 char LICENSE[] SEC("license") = "GPL";
