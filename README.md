@@ -103,6 +103,13 @@ KernelGuard is a Linux-based runtime security monitoring project that uses eBPF 
   - SSH configuration and key paths.
 - Generates security alerts for suspicious access attempts.
 - Records suspicious access status and detection reasons in JSONL logs.
+### Verification Results
+
+- Successfully captured normal and sensitive file-open attempts.
+- Detected `/etc/passwd` and `/etc/shadow` access attempts.
+- Verified suspicious access reasons in JSONL logs.
+- Confirmed separate process and file event monitoring.
+- Observed zero dropped process and file events during testing.
 
 ### Testing
 

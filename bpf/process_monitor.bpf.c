@@ -6,7 +6,7 @@
 #define MAX_FILENAME_LEN 256
 #define TASK_COMM_LEN 16
 
-/* Existing process execution event structure */
+/* Process execution event structure */
 struct process_event {
     __u64 timestamp;
     __u32 pid;
@@ -19,7 +19,7 @@ struct process_event {
     char filename[MAX_FILENAME_LEN];
 };
 
-/* New file activity event structure */
+/* File activity event structure */
 struct file_event {
     __u64 timestamp;
     __u32 pid;
@@ -51,7 +51,15 @@ struct {
     __type(value, __u64);
 } dropped_events SEC(".maps");
 
-/* Existing process execution monitoring */
+/* Per-CPU array for tracking dropped file events */
+struct {
+    __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+    __uint(max_entries, 1);
+    __type(key, __u32);
+    __type(value, __u64);
+} file_dropped_events SEC(".maps");
+
+/* Process execution monitoring */
 SEC("tracepoint/sched/sched_process_exec")
 int handle_process_exec(
     struct trace_event_raw_sched_process_exec *ctx)
@@ -64,7 +72,7 @@ int handle_process_exec(
         0
     );
 
-    /* Track events that could not be reserved */
+    /* Track dropped process events */
     if (!event) {
         __u32 key = 0;
         __u64 *count;
@@ -85,7 +93,7 @@ int handle_process_exec(
     event->pid = ctx->pid;
     event->old_pid = ctx->old_pid;
 
-    /* Capture parent process ID */
+    /* Capture parent process information */
     struct task_struct *task =
         (struct task_struct *)bpf_get_current_task_btf();
 
@@ -129,13 +137,13 @@ int handle_process_exec(
         filename
     );
 
-    /* Submit process event to userspace */
+    /* Submit process event */
     bpf_ringbuf_submit(event, 0);
 
     return 0;
 }
 
-/* New file activity monitoring */
+/* File activity monitoring */
 SEC("tracepoint/syscalls/sys_enter_openat")
 int handle_file_open(
     struct trace_event_raw_sys_enter *ctx)
@@ -148,8 +156,21 @@ int handle_file_open(
         0
     );
 
-    if (!event)
+    /* Track dropped file events */
+    if (!event) {
+        __u32 key = 0;
+        __u64 *count;
+
+        count = bpf_map_lookup_elem(
+            &file_dropped_events,
+            &key
+        );
+
+        if (count)
+            __sync_fetch_and_add(count, 1);
+
         return 0;
+    }
 
     /* Capture timestamp */
     event->timestamp = bpf_ktime_get_ns();
@@ -175,14 +196,14 @@ int handle_file_open(
         sizeof(event->comm)
     );
 
-    /* Capture requested filename from userspace */
+    /* Capture requested filename */
     bpf_probe_read_user_str(
         event->filename,
         sizeof(event->filename),
         (const char *)ctx->args[1]
     );
 
-    /* Submit file event to userspace */
+    /* Submit file event */
     bpf_ringbuf_submit(event, 0);
 
     return 0;

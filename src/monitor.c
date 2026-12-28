@@ -22,7 +22,7 @@
 #define MAX_TRACKED_PARENTS 1024
 #define MAX_TRACKED_EXECUTABLES 1024
 
-/* Structure received from the eBPF process monitoring program */
+/* Process execution event structure */
 struct process_event {
     uint64_t timestamp;
     uint32_t pid;
@@ -35,7 +35,7 @@ struct process_event {
     char filename[MAX_FILENAME_LEN];
 };
 
-/* Structure received from the eBPF file monitoring program */
+/* File activity event structure */
 struct file_event {
     uint64_t timestamp;
     uint32_t pid;
@@ -71,7 +71,7 @@ static struct executable_tracker
 
 static volatile sig_atomic_t exiting = 0;
 
-/* Track runtime alert statistics */
+/* Runtime alert statistics */
 static uint64_t security_alert_count = 0;
 static uint64_t behavior_alert_count = 0;
 
@@ -231,14 +231,12 @@ static void update_execution_history(
     size_t filename_len =
         strnlen(filename, MAX_FILENAME_LEN);
 
-    /* Ensure room for the terminating null character */
     if (filename_len >= MAX_FILENAME_LEN)
         filename_len = MAX_FILENAME_LEN - 1;
 
     struct executable_tracker *free_slot = NULL;
     struct executable_tracker *oldest = NULL;
 
-    /* Find an existing entry or an available slot */
     for (int i = 0; i < MAX_TRACKED_EXECUTABLES; i++) {
 
         struct executable_tracker *tracker =
@@ -268,7 +266,6 @@ static void update_execution_history(
         }
     }
 
-    /* Use an empty slot, or replace the oldest entry */
     struct executable_tracker *tracker =
         free_slot != NULL ? free_slot : oldest;
 
@@ -285,7 +282,7 @@ static void update_execution_history(
     tracker->last_seen = timestamp;
 }
 
-/* Print execution history when monitoring stops */
+/* Print execution history */
 static void print_execution_history(void)
 {
     printf("\n\n");
@@ -385,7 +382,7 @@ static int handle_event(
             event->timestamp
         );
 
-    /* Update runtime alert statistics */
+    /* Update alert statistics */
     if (alert != NULL)
         security_alert_count++;
 
@@ -517,6 +514,7 @@ static int handle_event(
 
     return 0;
 }
+
 /* Identify sensitive file access attempts */
 static const char *detect_suspicious_file(const char *filename)
 {
@@ -546,7 +544,6 @@ static const char *detect_suspicious_file(const char *filename)
 
     return NULL;
 }
-/* Handle incoming file activity events */
 
 /* Handle incoming file activity events */
 static int handle_file_event(
@@ -565,13 +562,13 @@ static int handle_file_event(
 
     const struct file_event *event = data;
 
-    /* Ensure filename is safely null-terminated */
+    /* Safely null-terminate filename */
     char filename[MAX_FILENAME_LEN + 1];
 
     memcpy(filename, event->filename, MAX_FILENAME_LEN);
     filename[MAX_FILENAME_LEN] = '\0';
 
-    /* Check whether this is a suspicious file access attempt */
+    /* Check suspicious file access attempts */
     const char *reason = detect_suspicious_file(filename);
 
     if (reason != NULL) {
@@ -659,8 +656,7 @@ static int handle_file_event(
     return 0;
 }
 
-
-/* Read dropped process-event counters from all CPUs */
+/* Read dropped event counters from all CPUs */
 static int read_dropped_events(
     int map_fd,
     uint64_t *total)
@@ -682,10 +678,8 @@ static int read_dropped_events(
         bpf_map_lookup_elem(map_fd, &key, values);
 
     if (err) {
-
         err = -errno;
         free(values);
-
         return err;
     }
 
@@ -711,9 +705,12 @@ int main(void)
     FILE *file_log = NULL;
 
     int err = 0;
-    int dropped_map_fd;
+
+    int dropped_map_fd = -1;
+    int file_dropped_map_fd = -1;
 
     uint64_t dropped_total = 0;
+    uint64_t file_dropped_total = 0;
 
     signal(SIGINT, handle_signal);
     signal(SIGTERM, handle_signal);
@@ -786,16 +783,29 @@ int main(void)
         goto cleanup;
     }
 
-    /* Get dropped-event map FD */
+    /* Get process dropped-event map FD */
     dropped_map_fd =
         bpf_map__fd(skel->maps.dropped_events);
 
     if (dropped_map_fd < 0) {
 
         fprintf(stderr,
-                "Failed to get dropped-event map FD\n");
+                "Failed to get process dropped-event map FD\n");
 
         err = dropped_map_fd;
+        goto cleanup;
+    }
+
+    /* Get file dropped-event map FD */
+    file_dropped_map_fd =
+        bpf_map__fd(skel->maps.file_dropped_events);
+
+    if (file_dropped_map_fd < 0) {
+
+        fprintf(stderr,
+                "Failed to get file dropped-event map FD\n");
+
+        err = file_dropped_map_fd;
         goto cleanup;
     }
 
@@ -848,6 +858,7 @@ int main(void)
     printf("Runtime alert statistics enabled.\n");
     printf("File activity monitoring enabled.\n");
     printf("File activity JSONL logging enabled.\n");
+    printf("File event loss tracking enabled.\n");
 
     printf(
         "Burst threshold: %d executions within 5 seconds.\n",
@@ -895,21 +906,31 @@ int main(void)
 
         err = 0;
 
-        /* Display dropped process-event count */
-        if (read_dropped_events(
-                dropped_map_fd,
-                &dropped_total) == 0) {
+        /* Read both dropped-event counters */
+        int process_status = read_dropped_events(
+            dropped_map_fd,
+            &dropped_total
+        );
+
+        int file_status = read_dropped_events(
+            file_dropped_map_fd,
+            &file_dropped_total
+        );
+
+        if (process_status == 0 && file_status == 0) {
 
             printf(
-                "\rDropped Process Events: %" PRIu64 "   ",
-                dropped_total
+                "\rDropped Process Events: %" PRIu64
+                " | Dropped File Events: %" PRIu64 "   ",
+                dropped_total,
+                file_dropped_total
             );
 
             fflush(stdout);
         }
     }
 
-    /* Final dropped-event count */
+    /* Final process dropped-event count */
     if (read_dropped_events(
             dropped_map_fd,
             &dropped_total) == 0) {
@@ -917,6 +938,17 @@ int main(void)
         printf(
             "\nTotal Dropped Process Events: %" PRIu64 "\n",
             dropped_total
+        );
+    }
+
+    /* Final file dropped-event count */
+    if (read_dropped_events(
+            file_dropped_map_fd,
+            &file_dropped_total) == 0) {
+
+        printf(
+            "Total Dropped File Events: %" PRIu64 "\n",
+            file_dropped_total
         );
     }
 
