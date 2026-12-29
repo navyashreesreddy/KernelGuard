@@ -152,4 +152,17 @@ make clean
 - Recorded 7 termination events during testing.
 - Validated JSONL records successfully using Python's JSON parser.
 
+### Day 11 – Process Lifecycle Tracking
+
+- Implemented process lifecycle tracking by correlating process execution and termination events.
+- Added process start timestamp tracking.
+- Implemented process runtime calculation using execution and termination timestamps.
+- Added pending termination queue to handle events received out of order.
+- Implemented matched and unmatched lifecycle event tracking.
+- Added lifecycle event logging to `logs/lifecycle_events.jsonl`.
+- Added lifecycle statistics, including matched processes, unmatched terminations, tracking capacity drops, and active processes.
+- Verified lifecycle tracking using multiple process execution tests.
+- Successfully validated lifecycle JSONL records.
+- Confirmed zero dropped process and file events during testing.
+
 **Note:** The current exit-code field is a placeholder and does not represent the actual process exit status. The `sched_process_exit` tracepoint records termination events for threads as well as process leaders.

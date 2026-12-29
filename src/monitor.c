@@ -21,6 +21,8 @@
 #define BURST_WINDOW_NS 5000000000ULL
 #define MAX_TRACKED_PARENTS 1024
 #define MAX_TRACKED_EXECUTABLES 1024
+#define MAX_TRACKED_PROCESSES 4096
+#define MAX_PENDING_EXITS 4096
 
 /* Process execution event structure */
 struct process_event {
@@ -76,6 +78,27 @@ struct executable_tracker {
     uint64_t first_seen;
     uint64_t last_seen;
 };
+struct process_tracker {
+    uint32_t pid;
+    uint64_t start_timestamp;
+    char comm[TASK_COMM_LEN];
+    int active;
+};
+struct pending_exit {
+    struct exit_event event;
+    int active;
+};
+
+static struct pending_exit pending_exits[MAX_PENDING_EXITS];
+
+static struct process_tracker
+    process_trackers[MAX_TRACKED_PROCESSES];
+
+static uint64_t lifecycle_matched = 0;
+static uint64_t lifecycle_unmatched = 0;
+static uint64_t lifecycle_capacity_drops = 0;
+
+static FILE *lifecycle_log = NULL;
 
 static struct executable_tracker
     executable_trackers[MAX_TRACKED_EXECUTABLES];
@@ -364,6 +387,238 @@ static void print_alert_summary(void)
 
     printf("========================================\n");
 }
+/* Track process execution */
+
+/* Correlate process termination with execution */
+
+/* Record a process start */
+static void log_process_start(const struct process_event *event)
+{
+    if (!lifecycle_log)
+        return;
+
+    fprintf(
+        lifecycle_log,
+        "{\"event\":\"process_start\",\"pid\":%u,"
+        "\"timestamp_ns\":%" PRIu64 ",\"command\":",
+        event->pid,
+        event->timestamp
+    );
+
+    write_json_string(
+        lifecycle_log,
+        event->comm,
+        TASK_COMM_LEN
+    );
+
+    fputs("}\n", lifecycle_log);
+    fflush(lifecycle_log);
+}
+
+/* Record a successfully matched lifecycle */
+static void record_lifecycle_match(
+    const struct process_tracker *tracker,
+    const struct exit_event *event)
+{
+    uint64_t duration =
+        event->timestamp >= tracker->start_timestamp
+        ? event->timestamp - tracker->start_timestamp
+        : 0;
+
+    lifecycle_matched++;
+
+    printf(
+        "[LIFECYCLE] Process completed | PID: %u | "
+        "Runtime: %" PRIu64 " ns\n",
+        event->pid,
+        duration
+    );
+
+    if (lifecycle_log) {
+        fprintf(
+            lifecycle_log,
+            "{\"event\":\"process_exit\","
+            "\"status\":\"matched\","
+            "\"pid\":%u,"
+            "\"start_timestamp_ns\":%" PRIu64 ","
+            "\"exit_timestamp_ns\":%" PRIu64 ","
+            "\"runtime_ns\":%" PRIu64 ","
+            "\"command\":",
+            event->pid,
+            tracker->start_timestamp,
+            event->timestamp,
+            duration
+        );
+
+        write_json_string(
+            lifecycle_log,
+            tracker->comm,
+            TASK_COMM_LEN
+        );
+
+        fputs("}\n", lifecycle_log);
+        fflush(lifecycle_log);
+    }
+}
+
+/* Track process execution and check pending terminations */
+static void track_process_start(
+    const struct process_event *event)
+{
+    log_process_start(event);
+
+    int pending_index = -1;
+    uint64_t earliest_exit = UINT64_MAX;
+
+    /* Look for an exit event received before its start event */
+    for (int i = 0; i < MAX_PENDING_EXITS; i++) {
+
+        struct pending_exit *pending = &pending_exits[i];
+
+        if (pending->active &&
+            pending->event.pid == event->pid &&
+            pending->event.timestamp >= event->timestamp &&
+            pending->event.timestamp < earliest_exit) {
+
+            earliest_exit = pending->event.timestamp;
+            pending_index = i;
+        }
+    }
+
+    if (pending_index >= 0) {
+
+        struct process_tracker completed = {0};
+
+        completed.pid = event->pid;
+        completed.start_timestamp = event->timestamp;
+
+        memcpy(
+            completed.comm,
+            event->comm,
+            TASK_COMM_LEN
+        );
+
+        record_lifecycle_match(
+            &completed,
+            &pending_exits[pending_index].event
+        );
+
+        pending_exits[pending_index].active = 0;
+        return;
+    }
+
+    struct process_tracker *slot = NULL;
+
+    for (int i = 0; i < MAX_TRACKED_PROCESSES; i++) {
+
+        struct process_tracker *tracker =
+            &process_trackers[i];
+
+        if (tracker->active && tracker->pid == event->pid)
+            return;
+
+        if (!tracker->active && slot == NULL)
+            slot = tracker;
+    }
+
+    if (slot == NULL) {
+        lifecycle_capacity_drops++;
+        return;
+    }
+
+    memset(slot, 0, sizeof(*slot));
+
+    slot->pid = event->pid;
+    slot->start_timestamp = event->timestamp;
+    slot->active = 1;
+
+    memcpy(slot->comm, event->comm, TASK_COMM_LEN);
+}
+
+/* Track process termination */
+static void track_process_exit(
+    const struct exit_event *event)
+{
+    /* Ignore individual thread exits */
+    if (event->pid != event->tid)
+        return;
+
+    /* Find an existing process start */
+    for (int i = 0; i < MAX_TRACKED_PROCESSES; i++) {
+
+        struct process_tracker *tracker =
+            &process_trackers[i];
+
+        if (tracker->active &&
+            tracker->pid == event->pid &&
+            event->timestamp >= tracker->start_timestamp) {
+
+            record_lifecycle_match(tracker, event);
+
+            memset(tracker, 0, sizeof(*tracker));
+            return;
+        }
+    }
+
+    /* No start found: temporarily store termination */
+    for (int i = 0; i < MAX_PENDING_EXITS; i++) {
+
+        if (!pending_exits[i].active) {
+
+            pending_exits[i].event = *event;
+            pending_exits[i].active = 1;
+
+            return;
+        }
+    }
+
+    lifecycle_capacity_drops++;
+
+    fprintf(
+        stderr,
+        "Warning: Pending termination queue is full. PID: %u\n",
+        event->pid
+    );
+}
+
+/* Finalize terminations without matching start events */
+static void finalize_pending_exits(void)
+{
+    for (int i = 0; i < MAX_PENDING_EXITS; i++) {
+
+        struct pending_exit *pending = &pending_exits[i];
+
+        if (!pending->active)
+            continue;
+
+        const struct exit_event *event = &pending->event;
+
+        lifecycle_unmatched++;
+
+        printf(
+            "[LIFECYCLE] Unmatched termination | PID: %u\n",
+            event->pid
+        );
+
+        if (lifecycle_log) {
+
+            fprintf(
+                lifecycle_log,
+                "{\"event\":\"process_exit\","
+                "\"status\":\"unmatched\","
+                "\"reason\":\"no_matching_start_event\","
+                "\"pid\":%u,"
+                "\"timestamp_ns\":%" PRIu64 "}\n",
+                event->pid,
+                event->timestamp
+            );
+
+            fflush(lifecycle_log);
+        }
+
+        pending->active = 0;
+    }
+}
 
 /* Handle incoming process execution events */
 static int handle_event(
@@ -381,6 +636,7 @@ static int handle_event(
     }
 
     const struct process_event *event = data;
+    track_process_start(event);
 
     /* Security analysis */
     const char *alert =
@@ -720,6 +976,7 @@ static int handle_exit_event(
     }
 
     const struct exit_event *event = data;
+    track_process_exit(event);
 
     printf(
         "\nProcess Terminated | PID: %u | TID: %u | "
@@ -861,6 +1118,16 @@ int main(void)
         err = -errno;
         goto cleanup;
     }
+    lifecycle_log = fopen(
+    "logs/lifecycle_events.jsonl",
+    "a"
+);
+
+if (!lifecycle_log) {
+    perror("Failed to open lifecycle log");
+    err = -errno;
+    goto cleanup;
+}
 
     /* Attach BPF programs */
     err = process_monitor_bpf__attach(skel);
@@ -968,6 +1235,9 @@ int main(void)
     printf("File event loss tracking enabled.\n");
     printf("Process termination monitoring enabled.\n");
     printf("Process termination JSONL logging enabled.\n");
+    printf("Process lifecycle tracking enabled.\n");
+    printf("Process runtime correlation enabled.\n");
+    printf("Lifecycle JSONL logging enabled.\n");
 
     printf(
         "Burst threshold: %d executions within 5 seconds.\n",
@@ -1077,6 +1347,39 @@ int main(void)
             file_dropped_total
         );
     }
+    finalize_pending_exits();
+    printf("\n========================================\n");
+printf("       PROCESS LIFECYCLE SUMMARY\n");
+printf("========================================\n");
+
+printf(
+    "Matched Lifecycles   : %" PRIu64 "\n",
+    lifecycle_matched
+);
+
+printf(
+    "Unmatched Terminations: %" PRIu64 "\n",
+    lifecycle_unmatched
+);
+
+printf(
+    "Tracking Capacity Drops: %" PRIu64 "\n",
+    lifecycle_capacity_drops
+);
+
+uint64_t active_processes = 0;
+
+for (int i = 0; i < MAX_TRACKED_PROCESSES; i++) {
+    if (process_trackers[i].active)
+        active_processes++;
+}
+
+printf(
+    "Still Tracked Processes: %" PRIu64 "\n",
+    active_processes
+);
+
+printf("========================================\n");
 
     /* Display executable execution history */
     print_execution_history();
@@ -1099,6 +1402,9 @@ cleanup:
     /* Close all log files */
     if (exit_log)
         fclose(exit_log);
+
+    if (lifecycle_log)
+        fclose(lifecycle_log);
 
     if (file_log)
         fclose(file_log);
