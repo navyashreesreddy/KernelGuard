@@ -165,4 +165,13 @@ make clean
 - Successfully validated lifecycle JSONL records.
 - Confirmed zero dropped process and file events during testing.
 
+### Day 12 – Rapid Process Execution Detection
+
+- Implemented rapid repeated process execution detection.
+- Added command-based execution frequency tracking.
+- Configured a threshold of 5 executions within 30 seconds.
+- Integrated behavioral alerts with runtime alert statistics.
+- Verified detection using repeated `/bin/true` executions.
+- Successfully generated a behavioral alert during testing.
+
 **Note:** The current exit-code field is a placeholder and does not represent the actual process exit status. The `sched_process_exit` tracepoint records termination events for threads as well as process leaders.

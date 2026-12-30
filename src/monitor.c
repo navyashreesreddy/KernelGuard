@@ -23,6 +23,9 @@
 #define MAX_TRACKED_EXECUTABLES 1024
 #define MAX_TRACKED_PROCESSES 4096
 #define MAX_PENDING_EXITS 4096
+#define MAX_RESTART_TRACKERS 256
+#define RESTART_THRESHOLD 5
+#define RESTART_WINDOW_NS 30000000000ULL
 
 /* Process execution event structure */
 struct process_event {
@@ -84,6 +87,18 @@ struct process_tracker {
     char comm[TASK_COMM_LEN];
     int active;
 };
+struct restart_tracker {
+    char comm[TASK_COMM_LEN];
+    uint32_t count;
+    uint64_t window_start;
+    int alerted;
+    int active;
+};
+
+static struct restart_tracker
+    restart_trackers[MAX_RESTART_TRACKERS];
+
+static uint64_t restart_alert_count = 0;
 struct pending_exit {
     struct exit_event event;
     int active;
@@ -460,12 +475,71 @@ static void record_lifecycle_match(
         fflush(lifecycle_log);
     }
 }
+static void detect_rapid_execution(
+    const struct process_event *event)
+{
+    struct restart_tracker *slot = NULL;
+
+    for (int i = 0; i < MAX_RESTART_TRACKERS; i++) {
+
+        struct restart_tracker *tracker =
+            &restart_trackers[i];
+
+        if (tracker->active &&
+            strncmp(tracker->comm, event->comm,
+                    TASK_COMM_LEN) == 0) {
+
+            slot = tracker;
+            break;
+        }
+
+        if (!tracker->active && slot == NULL)
+            slot = tracker;
+    }
+
+    if (slot == NULL)
+        return;
+
+    if (!slot->active ||
+        event->timestamp < slot->window_start ||
+        event->timestamp - slot->window_start > RESTART_WINDOW_NS) {
+
+        memset(slot, 0, sizeof(*slot));
+
+        memcpy(slot->comm, event->comm, TASK_COMM_LEN);
+
+        slot->window_start = event->timestamp;
+        slot->count = 1;
+        slot->active = 1;
+
+        return;
+    }
+
+    slot->count++;
+
+    if (slot->count >= RESTART_THRESHOLD &&
+        !slot->alerted) {
+
+        slot->alerted = 1;
+        restart_alert_count++;
+        behavior_alert_count++;
+
+        printf(
+            "\n[BEHAVIOR ALERT] Rapid repeated execution detected!"
+            " | Command: %.*s | Count: %u\n",
+            TASK_COMM_LEN,
+            slot->comm,
+            slot->count
+        );
+    }
+}
 
 /* Track process execution and check pending terminations */
 static void track_process_start(
     const struct process_event *event)
 {
     log_process_start(event);
+    detect_rapid_execution(event);
 
     int pending_index = -1;
     uint64_t earliest_exit = UINT64_MAX;
@@ -1380,6 +1454,10 @@ printf(
 );
 
 printf("========================================\n");
+printf(
+    "Rapid Execution Alerts  : %" PRIu64 "\n",
+    restart_alert_count
+);
 
     /* Display executable execution history */
     print_execution_history();
