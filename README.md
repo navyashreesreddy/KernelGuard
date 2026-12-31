@@ -174,4 +174,14 @@ make clean
 - Verified detection using repeated `/bin/true` executions.
 - Successfully generated a behavioral alert during testing.
 
+### Day 13 – Repeated Sensitive File Access Detection
+
+- Implemented repeated sensitive file access detection.
+- Added UID-based and filename-based access tracking.
+- Configured a threshold of 5 access attempts within 10 seconds.
+- Integrated repeated access detection with behavioral alert statistics.
+- Generated alerts for repeated access to sensitive system files.
+- Verified detection using repeated access to `/etc/passwd`.
+- Confirmed successful alert generation during testing.
+
 **Note:** The current exit-code field is a placeholder and does not represent the actual process exit status. The `sched_process_exit` tracepoint records termination events for threads as well as process leaders.

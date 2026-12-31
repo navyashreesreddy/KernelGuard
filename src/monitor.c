@@ -26,6 +26,8 @@
 #define MAX_RESTART_TRACKERS 256
 #define RESTART_THRESHOLD 5
 #define RESTART_WINDOW_NS 30000000000ULL
+#define SENSITIVE_ACCESS_THRESHOLD 5
+#define SENSITIVE_ACCESS_WINDOW_NS 10000000000ULL
 
 /* Process execution event structure */
 struct process_event {
@@ -51,6 +53,17 @@ struct file_event {
     char comm[TASK_COMM_LEN];
     char filename[MAX_FILENAME_LEN];
 };
+struct sensitive_access_tracker {
+    uint32_t uid;
+    char filename[MAX_FILENAME_LEN];
+    uint32_t count;
+    uint64_t window_start;
+    int alerted;
+    int active;
+};
+
+static struct sensitive_access_tracker sensitive_trackers[256];
+static uint64_t repeated_access_alert_count = 0;
 
 /* Process termination event structure */
 struct exit_event {
@@ -399,6 +412,10 @@ static void print_alert_summary(void)
         "Total Alerts            : %" PRIu64 "\n",
         security_alert_count + behavior_alert_count
     );
+    printf(
+    "Repeated File Access Alerts: %" PRIu64 "\n",
+    repeated_access_alert_count
+);
 
     printf("========================================\n");
 }
@@ -885,7 +902,65 @@ static const char *detect_suspicious_file(const char *filename)
 
     return NULL;
 }
+static void detect_repeated_sensitive_access(
+    const struct file_event *event,
+    const char *filename)
+{
+    struct sensitive_access_tracker *slot = NULL;
 
+    for (int i = 0; i < 256; i++) {
+        struct sensitive_access_tracker *tracker =
+            &sensitive_trackers[i];
+
+        if (tracker->active &&
+            tracker->uid == event->uid &&
+            strcmp(tracker->filename, filename) == 0) {
+            slot = tracker;
+            break;
+        }
+
+        if (!tracker->active && slot == NULL)
+            slot = tracker;
+    }
+
+    if (slot == NULL)
+        return;
+
+    if (!slot->active ||
+        event->timestamp < slot->window_start ||
+        event->timestamp - slot->window_start >
+            SENSITIVE_ACCESS_WINDOW_NS) {
+
+        memset(slot, 0, sizeof(*slot));
+
+        slot->uid = event->uid;
+        strncpy(slot->filename, filename,
+                MAX_FILENAME_LEN - 1);
+
+        slot->count = 1;
+        slot->window_start = event->timestamp;
+        slot->active = 1;
+        return;
+    }
+
+    slot->count++;
+
+    if (slot->count >= SENSITIVE_ACCESS_THRESHOLD &&
+        !slot->alerted) {
+
+        slot->alerted = 1;
+        repeated_access_alert_count++;
+        behavior_alert_count++;
+
+        printf(
+            "\n[BEHAVIOR ALERT] Repeated Sensitive File Access!\n"
+            "File: %s | UID: %u | Attempts: %u\n",
+            filename,
+            event->uid,
+            slot->count
+        );
+    }
+}
 /* Handle incoming file activity events */
 static int handle_file_event(
     void *ctx,
@@ -911,6 +986,9 @@ static int handle_file_event(
 
     /* Check suspicious file access attempts */
     const char *reason = detect_suspicious_file(filename);
+    if (reason != NULL) {
+    detect_repeated_sensitive_access(event, filename);
+}
 
     if (reason != NULL) {
         security_alert_count++;
