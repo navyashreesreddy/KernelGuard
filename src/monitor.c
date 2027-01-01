@@ -419,6 +419,8 @@ static void print_execution_history(void)
 /* Print runtime alert statistics */
 static void print_alert_summary(void)
 {
+        uint64_t total_alerts =
+        security_alert_count + behavior_alert_count;
     printf("\n\n");
     printf("========================================\n");
     printf("       KERNELGUARD ALERT SUMMARY\n");
@@ -433,11 +435,23 @@ static void print_alert_summary(void)
         "Total Behavioral Alerts : %" PRIu64 "\n",
         behavior_alert_count
     );
-
-    printf(
+        printf(
         "Total Alerts            : %" PRIu64 "\n",
-        security_alert_count + behavior_alert_count
+        total_alerts
     );
+
+    const char *risk_level;
+
+    if (total_alerts == 0)
+        risk_level = "LOW";
+    else if (total_alerts < 5)
+        risk_level = "MEDIUM";
+    else
+        risk_level = "HIGH";
+
+    printf("----------------------------------------\n");
+    printf("Session Risk Level      : %s\n", risk_level);
+    
     printf(
     "Repeated File Access Alerts: %" PRIu64 "\n",
     repeated_access_alert_count
