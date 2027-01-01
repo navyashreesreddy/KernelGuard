@@ -184,4 +184,15 @@ make clean
 - Verified detection using repeated access to `/etc/passwd`.
 - Confirmed successful alert generation during testing.
 
+### Day 14 – Unusual Executable Monitoring
+
+- Implemented monitoring of selected dual-use executable utilities.
+- Added executable-name-based detection.
+- Monitored utilities including `nc`, `ncat`, `netcat`, `socat`, `wget`, and `curl`.
+- Integrated unusual executable detection with security alert statistics.
+- Added a separate counter for unusual executable alerts.
+- Verified detection using `/usr/bin/curl`.
+- Successfully generated an alert during runtime testing.
+- Confirmed zero dropped process and file events during testing.
+
 **Note:** The current exit-code field is a placeholder and does not represent the actual process exit status. The `sched_process_exit` tracepoint records termination events for threads as well as process leaders.

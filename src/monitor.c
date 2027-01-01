@@ -64,6 +64,7 @@ struct sensitive_access_tracker {
 
 static struct sensitive_access_tracker sensitive_trackers[256];
 static uint64_t repeated_access_alert_count = 0;
+static uint64_t unusual_executable_alert_count = 0;
 
 /* Process termination event structure */
 struct exit_event {
@@ -199,6 +200,31 @@ static const char *detect_suspicious_path(const char *filename)
 
     if (strncmp(filename, "/dev/shm/", 9) == 0)
         return "Executable launched from /dev/shm";
+
+    return NULL;
+}
+/* Day 14: Monitor selected dual-use executables */
+static const char *detect_unusual_executable(const char *filename)
+{
+    const char *name = strrchr(filename, '/');
+    name = (name != NULL) ? name + 1 : filename;
+
+    const char *monitored_tools[] = {
+        "nc",
+        "ncat",
+        "netcat",
+        "socat",
+        "wget",
+        "curl"
+    };
+
+    size_t count = sizeof(monitored_tools) /
+                   sizeof(monitored_tools[0]);
+
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(name, monitored_tools[i]) == 0)
+            return "Execution of monitored dual-use utility";
+    }
 
     return NULL;
 }
@@ -415,6 +441,10 @@ static void print_alert_summary(void)
     printf(
     "Repeated File Access Alerts: %" PRIu64 "\n",
     repeated_access_alert_count
+);
+printf(
+    "Unusual Executable Alerts: %" PRIu64 "\n",
+    unusual_executable_alert_count
 );
 
     printf("========================================\n");
@@ -732,6 +762,22 @@ static int handle_event(
     /* Security analysis */
     const char *alert =
         detect_suspicious_path(event->filename);
+        const char *unusual_alert =
+    detect_unusual_executable(event->filename);
+
+if (unusual_alert != NULL) {
+    unusual_executable_alert_count++;
+    security_alert_count++;
+
+    printf(
+        "[SECURITY ALERT] Monitored Executable | "
+        "PID: %u | Command: %.*s | File: %.*s | Reason: %s\n",
+        event->pid,
+        TASK_COMM_LEN, event->comm,
+        MAX_FILENAME_LEN, event->filename,
+        unusual_alert
+    );
+}
 
     /* Behavioral analysis */
     int burst_detected =
